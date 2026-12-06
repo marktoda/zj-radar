@@ -9,13 +9,13 @@
 use crate::agents::Agent;
 use crate::setup::{CLAUDE_PLUGIN, CODEX_HOOK_MARKER};
 
-/// Five producers, five wiring routes — name all, because `zj-radar setup`
+/// Six producers, six wiring routes — name all, because `zj-radar setup`
 /// wires each agent symmetrically (claude drives Claude Code's plugin
-/// marketplace; opencode, pi and omp each drop a vendored JS bridge into
-/// their auto-loaded dirs).
+/// marketplace; codex edits hooks.json; opencode, pi, omp, and agy drop
+/// vendored bridges/plugins into their auto-loaded dirs).
 pub(crate) const PRODUCER_HINT: &str = "Agent status off — no producer wired. Run `zj-radar setup claude` \
     (Claude Code), `zj-radar setup codex` (Codex), `zj-radar setup opencode` (Opencode), \
-    `zj-radar setup pi` (pi), or `zj-radar setup omp` (omp).";
+    `zj-radar setup pi` (pi), `zj-radar setup omp` (omp), or `zj-radar setup agy` (Antigravity).";
 
 /// The per-agent evidence, already read. `None` = the file is absent.
 #[derive(Default)]
@@ -37,6 +37,10 @@ pub(crate) struct ProducerTexts {
     pub pi_extension: Option<String>,
     /// omp's vendored bridge extension; wired when it carries our header marker.
     pub omp_extension: Option<String>,
+    /// Antigravity's vendored plugin manifest (`~/.gemini/config/plugins/zj-radar/plugin.json`).
+    pub agy_manifest: Option<String>,
+    /// Antigravity's vendored plugin hooks (`~/.gemini/config/plugins/zj-radar/hooks.json`).
+    pub agy_hooks: Option<String>,
 }
 
 impl ProducerTexts {
@@ -50,6 +54,8 @@ impl ProducerTexts {
             opencode_tui_plugin: crate::setup::opencode_tui_plugin_text(),
             pi_extension: crate::setup::pi_extension_text(),
             omp_extension: crate::setup::omp_extension_text(),
+            agy_manifest: crate::setup::agy_plugin_manifest_text(),
+            agy_hooks: crate::setup::agy_plugin_hooks_text(),
         }
     }
 
@@ -70,6 +76,10 @@ impl ProducerTexts {
                 .any(|text| text.as_deref().is_some_and(crate::setup::detect::opencode_plugin_is_ours)),
             Agent::Pi => self.pi_extension.as_deref().is_some_and(crate::setup::detect::pi_extension_is_ours),
             Agent::Omp => self.omp_extension.as_deref().is_some_and(crate::setup::detect::omp_extension_is_ours),
+            Agent::Agy => {
+                self.agy_manifest.as_deref().is_some_and(crate::setup::detect::agy_manifest_is_ours)
+                    && self.agy_hooks.as_deref().is_some_and(crate::setup::detect::agy_hooks_is_ours)
+            }
         }
     }
 
@@ -121,7 +131,7 @@ mod tests {
     use super::*;
     use crate::setup::{OMP_EXTENSION_MARKER, OPENCODE_PLUGIN_MARKER, OPENCODE_TUI_PLUGIN_MARKER, PI_EXTENSION_MARKER};
 
-    fn texts(codex: bool, claude: bool, opencode: bool, pi: bool, omp: bool) -> ProducerTexts {
+    fn texts(codex: bool, claude: bool, opencode: bool, pi: bool, omp: bool, agy: bool) -> ProducerTexts {
         ProducerTexts {
             codex_hooks: codex.then(|| format!("{{\"command\": \"{CODEX_HOOK_MARKER} zj-radar notify codex\"}}")),
             codex_config: None,
@@ -130,6 +140,8 @@ mod tests {
             opencode_tui_plugin: None,
             pi_extension: pi.then(|| format!("// {PI_EXTENSION_MARKER}\n")),
             omp_extension: omp.then(|| format!("// {OMP_EXTENSION_MARKER}\n")),
+            agy_manifest: agy.then(crate::setup::agy_plugin_manifest_json),
+            agy_hooks: agy.then(crate::setup::agy_plugin_hooks_json),
         }
     }
 
@@ -167,8 +179,10 @@ mod tests {
     #[test]
     fn rewire_keeps_each_codex_route_as_installed() {
         // Notify-only Codex re-wires with --legacy-notify, in its own run.
-        let notify_only =
-            ProducerTexts { codex_config: Some(OUR_NOTIFY.to_string()), ..texts(false, true, false, false, false) };
+        let notify_only = ProducerTexts {
+            codex_config: Some(OUR_NOTIFY.to_string()),
+            ..texts(false, true, false, false, false, false)
+        };
         assert_eq!(
             notify_only.rewire_invocations(),
             vec![vec!["setup", "claude", "-y"], vec!["setup", "codex", "--legacy-notify", "-y"]]
@@ -177,16 +191,16 @@ mod tests {
         assert_eq!(alone.rewire_invocations(), vec![vec!["setup", "codex", "--legacy-notify", "-y"]]);
         // Hooks present (with or without the notify slot): the default route.
         let both =
-            ProducerTexts { codex_config: Some(OUR_NOTIFY.to_string()), ..texts(true, false, false, true, true) };
-        assert_eq!(both.rewire_invocations(), vec![vec!["setup", "codex", "pi", "omp", "-y"]]);
+            ProducerTexts { codex_config: Some(OUR_NOTIFY.to_string()), ..texts(true, false, false, true, true, true) };
+        assert_eq!(both.rewire_invocations(), vec![vec!["setup", "codex", "pi", "omp", "agy", "-y"]]);
         assert!(ProducerTexts::default().rewire_invocations().is_empty());
     }
 
     #[test]
     fn wired_lists_agents_in_declaration_order() {
-        assert_eq!(texts(true, true, true, true, true).wired(), Agent::ALL.to_vec());
-        assert_eq!(texts(true, false, true, false, false).wired(), vec![Agent::Codex, Agent::Opencode]);
-        assert!(texts(false, false, false, false, false).wired().is_empty());
+        assert_eq!(texts(true, true, true, true, true, true).wired(), Agent::ALL.to_vec());
+        assert_eq!(texts(true, false, true, false, false, false).wired(), vec![Agent::Codex, Agent::Opencode]);
+        assert!(texts(false, false, false, false, false, false).wired().is_empty());
     }
 
     #[test]
@@ -200,6 +214,8 @@ mod tests {
             pi_extension: Some("// some other extension\n".to_string()),
             // pi's bridge under omp's name is still not ours.
             omp_extension: Some(format!("// {PI_EXTENSION_MARKER}\n")),
+            agy_manifest: Some(r#"{"name":"other"}"#.to_string()),
+            agy_hooks: Some(r#"{"other":{}}"#.to_string()),
         };
         assert!(foreign.wired().is_empty(), "present-but-foreign files are not wired");
         assert!(ProducerTexts::default().wired().is_empty(), "absent files are not wired");

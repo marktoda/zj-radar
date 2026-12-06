@@ -2524,6 +2524,8 @@ fn named_agent_targets_that_find_no_agent_fail_with_the_reason() {
         ("claude", "claude: skipped (binary not found)"),
         ("pi", "pi: skipped (binary/agent dir not found)"),
         ("omp", "omp: skipped (binary/agent dir not found)"),
+        ("agy", "agy: skipped (binary/config not found)"),
+        ("antigravity", "agy: skipped (binary/config not found)"),
     ] {
         let home = TempDir::new().unwrap();
         let out = agentless_setup(&home, &[target, "--yes"]).failure().get_output().clone();
@@ -2537,7 +2539,7 @@ fn bare_setup_skips_absent_agents_quietly_and_points_at_setup_zellij() {
     let home = TempDir::new().unwrap();
     let out = agentless_setup(&home, &["--yes"]).success().get_output().clone();
     let stdout = String::from_utf8_lossy(&out.stdout);
-    for agent in ["codex", "claude", "opencode", "pi", "omp"] {
+    for agent in ["codex", "claude", "opencode", "pi", "omp", "agy"] {
         assert!(stdout.contains(&format!("{agent}: skipped")), "bare setup skips {agent}; stdout:\n{stdout}");
     }
     assert!(
@@ -2616,4 +2618,153 @@ fn setup_opencode_writes_neither_bridge_when_one_is_a_symlink() {
     assert_eq!(fs::read_to_string(&target).unwrap(), stale);
     assert!(!tui.exists(), "refused as a unit — no half-installed pair");
     assert!(String::from_utf8_lossy(&out.stderr).contains("managed by Nix / home-manager"));
+}
+
+// ── Antigravity (`agy`) plugin setup, doctor, and notify stdout contract ────
+
+fn isolated_agy_home() -> (TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let home = TempDir::new().unwrap();
+    fs::create_dir_all(home.path().join(".gemini/antigravity-cli")).unwrap();
+    let dir = home.path().join(".gemini/config/plugins/zj-radar");
+    (home, dir.join("plugin.json"), dir.join("hooks.json"))
+}
+
+fn agy_cmd(home: &TempDir, target: &str, args: &[&str]) -> assert_cmd::assert::Assert {
+    let empty_path = TempDir::new().unwrap();
+    Command::cargo_bin("zj-radar")
+        .unwrap()
+        .arg("setup")
+        .arg(target)
+        .args(args)
+        .env("HOME", home.path())
+        .env("PATH", empty_path.path())
+        .write_stdin("")
+        .assert()
+}
+
+#[test]
+fn setup_agy_installs_plugin_files_idempotently_and_accepts_antigravity_alias() {
+    let (home, manifest, hooks) = isolated_agy_home();
+
+    // --dry-run writes nothing
+    agy_cmd(&home, "agy", &["--dry-run", "--yes"]).success();
+    assert!(!manifest.exists() && !hooks.exists());
+
+    // Install via `antigravity` alias
+    agy_cmd(&home, "antigravity", &["--yes"]).success();
+    let m1 = fs::read_to_string(&manifest).unwrap();
+    let h1 = fs::read_to_string(&hooks).unwrap();
+    assert!(m1.contains("\"zj-radar-agy\""), "{m1}");
+    assert!(h1.contains("ZJ_RADAR_AGY_HOOK=v1"), "{h1}");
+
+    // Second run via `agy` is idempotent
+    let out = agy_cmd(&home, "agy", &["--yes"]).success().get_output().clone();
+    assert!(String::from_utf8_lossy(&out.stdout).contains("already up to date"));
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), m1);
+    assert_eq!(fs::read_to_string(&hooks).unwrap(), h1);
+
+    // Uninstall removes both files and the emptied plugin dir
+    agy_cmd(&home, "agy", &["--uninstall", "--yes"]).success();
+    assert!(!manifest.exists() && !hooks.exists());
+    assert!(!manifest.parent().unwrap().exists());
+}
+
+#[test]
+fn setup_agy_refuses_foreign_file_without_force_and_preserves_foreign_backup() {
+    let (home, manifest, hooks) = isolated_agy_home();
+    fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+    fs::write(&manifest, "{\"name\":\"foreign\"}\n").unwrap();
+
+    agy_cmd(&home, "agy", &["--yes"]).failure();
+    assert!(!hooks.exists(), "refused as a unit");
+
+    agy_cmd(&home, "agy", &["--yes", "--force"]).success();
+    assert!(fs::read_to_string(&manifest).unwrap().contains("\"zj-radar-agy\""));
+    assert!(fs::read_to_string(&hooks).unwrap().contains("ZJ_RADAR_AGY_HOOK=v1"));
+
+    agy_cmd(&home, "agy", &["--uninstall", "--yes"]).success();
+    assert!(!manifest.exists() && !hooks.exists());
+    assert!(manifest.with_file_name("plugin.json.zj-radar.bak").exists(), "foreign backup survives");
+}
+
+#[test]
+fn setup_agy_check_warns_when_disabled_in_config_json() {
+    let (home, _manifest, _hooks) = isolated_agy_home();
+    agy_cmd(&home, "agy", &["--yes"]).success();
+    fs::write(home.path().join(".gemini/config/config.json"), r#"{"plugins":{"zj-radar":{"enabled":false}}}"#).unwrap();
+
+    let empty_path = TempDir::new().unwrap();
+    let out = bare_check(&home, empty_path.path().as_os_str());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("agy:"), "{stdout}");
+    assert!(stdout.contains("warn agy binary: not found on PATH"), "{stdout}");
+    assert!(stdout.contains("ok plugin (plugin.json)"), "{stdout}");
+    assert!(stdout.contains("ok plugin (hooks.json)"), "{stdout}");
+    assert!(stdout.contains("warn plugin enabled:"), "{stdout}");
+}
+
+#[test]
+fn notify_agy_emits_hook_json_outside_zellij_and_wire_payload_under_dry_run() {
+    // Outside Zellij: must still emit valid Antigravity hook JSON on stdout.
+    let pre = Command::cargo_bin("zj-radar")
+        .unwrap()
+        .args(["notify", "agy"])
+        .env_remove("ZELLIJ")
+        .env_remove("ZELLIJ_PANE_ID")
+        .write_stdin(r#"{"hookEventName":"PreToolUse","toolCall":{"name":"read_file","args":{"Path":"/a.rs"}}}"#)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    assert_eq!(String::from_utf8_lossy(&pre.stdout).trim(), r#"{"decision":"allow"}"#);
+
+    let stop = Command::cargo_bin("zj-radar")
+        .unwrap()
+        .args(["notify", "agy"])
+        .env_remove("ZELLIJ")
+        .env_remove("ZELLIJ_PANE_ID")
+        .write_stdin(r#"{"hookEventName":"Stop","terminationReason":"NO_TOOL_CALL","fullyIdle":true}"#)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    assert_eq!(String::from_utf8_lossy(&stop.stdout).trim(), "{}");
+
+    // Inside Zellij with --dry-run: prints wire payload and enriches Stop from transcriptPath.
+    let dir = TempDir::new().unwrap();
+    let transcript = dir.path().join("transcript.jsonl");
+    fs::write(
+        &transcript,
+        concat!(
+            r#"{"source":"USER_EXPLICIT","content":"review plan"}"#,
+            "\n",
+            r#"{"source":"MODEL","content":"Done.\n\nShould I deploy?"}"#,
+            "\n"
+        ),
+    )
+    .unwrap();
+    let stop_payload = serde_json::json!({
+        "hookEventName": "Stop",
+        "terminationReason": "NO_TOOL_CALL",
+        "fullyIdle": true,
+        "cwd": dir.path(),
+        "transcriptPath": transcript,
+    })
+    .to_string();
+
+    let dry = Command::cargo_bin("zj-radar")
+        .unwrap()
+        .args(["notify", "agy", "--dry-run"])
+        .env("ZELLIJ", "0")
+        .env("ZELLIJ_PANE_ID", "terminal_12")
+        .write_stdin(stop_payload)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let wire: serde_json::Value = serde_json::from_str(&String::from_utf8_lossy(&dry.stdout)).unwrap();
+    assert_eq!(wire["source"], "agy");
+    assert_eq!(wire["status"], "pending");
+    assert_eq!(wire["msg"], "Should I deploy?");
+    assert_eq!(wire["pane"]["id"], 12);
 }

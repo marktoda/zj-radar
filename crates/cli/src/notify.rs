@@ -105,12 +105,22 @@ fn exit_report(
 /// broadcast. Never panics; any failure is a silent no-op so the calling hook is
 /// never broken.
 pub fn run(agent: &str, input: Option<&str>, status_arg: Option<&str>, dry_run: bool) {
-    let Some(pane_id) = pane_id_or_dry_run_hint(dry_run) else {
+    let Some(agent) = Agent::from_cli(agent) else {
+        if pane_id_or_dry_run_hint(dry_run).is_some() {
+            let expected = Agent::ALL.iter().map(|a| a.source()).collect::<Vec<_>>().join(" | ");
+            eprintln!("zj-radar: unknown agent '{agent}' (expected: {expected} — or `notify generic` for scripts)");
+        }
         return;
     };
-    let Some(agent) = Agent::from_cli(agent) else {
-        let expected = Agent::ALL.iter().map(|a| a.source()).collect::<Vec<_>>().join(" | ");
-        eprintln!("zj-radar: unknown agent '{agent}' (expected: {expected} — or `notify generic` for scripts)");
+
+    let Some(pane_id) = pane_id_or_dry_run_hint(dry_run) else {
+        // Antigravity requires every command hook to emit valid JSON on stdout
+        // even outside Zellij (e.g., Antigravity App / IDE sharing the global
+        // plugins dir), and draining stdin avoids EPIPE on large payloads.
+        if agent == Agent::Agy && !dry_run {
+            let raw = input.map(str::to_owned).unwrap_or_else(read_stdin);
+            println!("{}", crate::agents::agy::host::hook_stdout(&raw));
+        }
         return;
     };
 
@@ -121,18 +131,20 @@ pub fn run(agent: &str, input: Option<&str>, status_arg: Option<&str>, dry_run: 
     if let Some(token) = status_arg {
         if Status::try_from_wire(token).is_none() {
             eprintln!("zj-radar: unknown --status '{token}' (expected: {})", wire_vocabulary());
+            if agent == Agent::Agy && !dry_run {
+                println!("{{}}");
+            }
             return;
         }
     }
 
     // Uniform input sourcing: argv `input` if present (Codex's legacy notify),
-    // else stdin (Claude and modern Codex hooks). The adapter parses it.
+    // else stdin (Claude, modern Codex, and Antigravity hooks). The adapter parses it.
     let raw = input.map(str::to_owned).unwrap_or_else(read_stdin);
+    let agy_reply = (agent == Agent::Agy && !dry_run).then(|| crate::agents::agy::host::hook_stdout(&raw));
     // A background subagent's own hooks send nothing (they would clobber the
     // parent's row); the only per-pane state an adapter needs, so it lives
-    // out here and derive stays pure. See `agents::BgAgents`. The payload
-    // pre-filter runs first so ordinary hooks never touch the state dir, and
-    // a dry run neither consults nor touches the markers (as with dedup).
+    // out here and derive stays pure. See `agents::BgAgents` and `agy::host::FgConv`.
     if agent == Agent::Claude
         && !dry_run
         && bg_agents_relevant(&raw)
@@ -140,7 +152,22 @@ pub fn run(agent: &str, input: Option<&str>, status_arg: Option<&str>, dry_run: 
     {
         return;
     }
-    let Some(update) = agent.derive(&Intake { raw: &raw, status_arg }) else {
+    if agent == Agent::Agy
+        && !dry_run
+        && crate::agents::agy::host::FgConv::from_env(pane_id)
+            .is_some_and(|t| t.should_suppress(&raw, crate::dedup::unix_now()))
+    {
+        if let Some(reply) = agy_reply {
+            println!("{reply}");
+        }
+        return;
+    }
+    let enriched = if agent == Agent::Agy { crate::agents::agy::host::enrich_stop_from_transcript(&raw) } else { None };
+    let derive_raw = enriched.as_deref().unwrap_or(&raw);
+    let Some(update) = agent.derive(&Intake { raw: derive_raw, status_arg }) else {
+        if let Some(reply) = agy_reply {
+            println!("{reply}");
+        }
         return;
     };
     // A hook run by Codex's shared app-server daemon carries the env of
@@ -158,6 +185,9 @@ pub fn run(agent: &str, input: Option<&str>, status_arg: Option<&str>, dry_run: 
     }
 
     broadcast(pane_id, update, agent.source(), dry_run);
+    if let Some(reply) = agy_reply {
+        println!("{reply}");
+    }
 }
 
 /// `zj-radar notify generic` — the producer for anything that isn't an

@@ -311,6 +311,58 @@ pub(crate) fn omp_check_items(f: &OmpFacts) -> Vec<CheckItem> {
     ]
 }
 
+/// Returns true when any item is `Missing` — see [`check_codex`].
+pub(crate) fn check_agy() -> bool {
+    let env = AgyEnv {
+        agy_on_path: which("agy"),
+        zj_radar_on_path: which("zj-radar"),
+        manifest_text: agy_plugin_manifest_text(),
+        hooks_text: agy_plugin_hooks_text(),
+        config_text: agy_global_config_text(),
+    };
+    let items = agy_check_items(&analyze_agy(&env));
+    println!("agy:");
+    print_check_items(&items)
+}
+
+pub(crate) fn agy_check_items(f: &AgyFacts) -> Vec<CheckItem> {
+    let wired = f.manifest_is_ours == Some(true) && f.hooks_is_ours == Some(true);
+    let mut items = vec![
+        agent_binary_item("agy binary", f.agy_on_path, wired, "the Antigravity plugin is installed"),
+        if f.zj_radar_on_path {
+            CheckItem::ok("zj-radar binary", "found on PATH")
+        } else {
+            CheckItem::missing("zj-radar binary", "not found on PATH")
+        },
+        agy_plugin_file_item("plugin (plugin.json)", f.manifest_is_ours),
+        agy_plugin_file_item("plugin (hooks.json)", f.hooks_is_ours),
+    ];
+    match &f.plugin_enabled {
+        AgyPluginEnabled::EnabledOrUnset => {}
+        AgyPluginEnabled::Disabled => items.push(CheckItem::warn(
+            "plugin enabled",
+            "`zj-radar` plugin is disabled in ~/.gemini/config/config.json — run `agy plugin enable zj-radar`",
+        )),
+        AgyPluginEnabled::ConfigError(e) => items.push(CheckItem::warn("config.json", e.clone())),
+    }
+    items
+}
+
+fn agy_plugin_file_item(name: &'static str, is_ours: Option<bool>) -> CheckItem {
+    match is_ours {
+        // `agy` is in `AGENT_NAMES`: without the plugin its pane stays dark.
+        None => CheckItem::missing(
+            name,
+            "zj-radar Antigravity plugin not installed — agy panes stay dark until it is; run `zj-radar setup agy` and restart agy",
+        ),
+        Some(true) => CheckItem::ok(name, "zj-radar Antigravity plugin installed"),
+        Some(false) => CheckItem::warn(
+            name,
+            "file present but not ours (no marker) — re-run `zj-radar setup agy --force` to replace it",
+        ),
+    }
+}
+
 /// The agent-binary item for an instrumented agent. Missing from PATH is
 /// only `Missing` when our wiring (bridge, hooks, notify slot) isn't installed
 /// either: `setup` accepts a PATH-less (bun/Nix-run) agent, so with our wiring

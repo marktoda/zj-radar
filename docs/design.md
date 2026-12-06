@@ -61,6 +61,7 @@ classification, `Kind`, the bounded pipe argv; shared by producer and plugin),
 │ Opencode    → JS bridge → native CLI            (running/pending/done/error) │
 │ pi          → extension → native CLI            (running/pending/done/error) │
 │ omp         → extension → native CLI            (running/pending/done/error) │
+│ Antigravity → plugin hooks → native CLI         (running/pending/done/error) │
 │ any script  → zj-radar notify generic                                   │
 └───────────────────────────┬─────────────────────────────────────────────┘
    zellij pipe --name zj_radar.status.v1 -- {v,source,pane,status,repo,branch,msg,task,ack,tasks}
@@ -134,6 +135,7 @@ seam is the versioned pipe payload.
 | Codex ephemeral-fork hooks (`transcript_path: null`) | ignored |
 | Opencode events | [`producers.md`](producers.md#opencode) |
 | pi events | [`producers.md`](producers.md#pi) |
+| Antigravity (`agy`) events | [`producers.md`](producers.md#antigravity-agy) |
 | Observed command exiting nonzero | `error` |
 | Shell hook reports a nonzero exit (`zj_radar.exit.v1`, §5) for the pane's observed command | `error` with the exit code, on the observed command row only (`CommandStore::on_exit_report`); agents and commands that never got a row ignore it |
 | Observed remote session (`ssh`/`mosh`/…) ending | `done`, notified as a disconnect (`error` if the exit code is nonzero, notified as "connection lost") — `activity-model.md` §3 |
@@ -202,7 +204,7 @@ on the name and keeps its own copy of the state.
 ```json
 { "v": 1,
   "source": "claude",                 // Kind vocabulary: claude | codex | opencode | pi | omp |
-                                      //   gemini | command | test | build | deploy |
+                                      //   agy | gemini | command | test | build | deploy |
                                       //   server | remote | other
   "pane": { "type": "terminal", "id": 12 },
   "status": "running",                // running | pending | done | error | idle
@@ -514,6 +516,22 @@ parser rejects a one-line `{ plugin location="radar" }` without a trailing `;`.
   blocking dialogs; its queue lives on `globalThis` because module globals are
   shared across those bindings. The `ZJ_RADAR_OMP_EXTENSION=<v>` marker is
   what idempotency, `--uninstall`, and `--check` key on.
+- **Antigravity (`agy`)**: `zj-radar setup agy` (alias: `antigravity`) writes
+  an auto-loaded plugin directory (`~/.gemini/config/plugins/zj-radar/` with
+  `plugin.json` and `hooks.json`) that calls `zj-radar notify agy`. Antigravity
+  runs synchronous command hooks directly from the CLI process (inheriting
+  `$ZELLIJ_PANE_ID`) and requires valid JSON on stdout (`{"decision":"allow"}`
+  for `PreToolUse`—delegating to the default permission policy—and `{}` for
+  other events), so `notify agy` emits that response whenever `--dry-run` is
+  not set (even outside Zellij) and `hooks.json` carries a shell fallback.
+  Hooks from Antigravity App/IDE (`/.gemini/antigravity/`,
+  `/.gemini/antigravity-ide/`) and `/btw` side questions are ignored; a
+  per-pane active-conversation marker (`agy::host::FgConv`) suppresses
+  concurrent background subagents while the main turn is active, and a bounded
+  64 KiB tail read of `transcriptPath` on `Stop` recovers the final assistant
+  message and `RequestFeedback` artifact prompts. The `zj-radar-agy` manifest
+  keyword and `ZJ_RADAR_AGY_HOOK=` command marker are what idempotency,
+  `--uninstall`, `--check`, and producer detection key on.
 
 **Two install surfaces, two answers.** Claude Code has a plugin system that
 bundles hooks, so a plugin is the right shape: one install command, clean
@@ -831,7 +849,7 @@ functions in `crates/cli/src/setup/analyze.rs`, each fed a thin `Env` of
 already-read values by the IO shell. `Facts` is the single home for derived
 facts: alias present (managed vs unmanaged), rail injected, grant present,
 producer wired, Codex hooks/notify state, opencode plugin ownership, pi
-and omp extension ownership. Both
+and omp extension ownership, and Antigravity plugin ownership. Both
 consumers project from it: `*_check_items` renders `--check`, and the install
 orchestrators gate on it. The pure mutators (`edit_*` → `Outcome`) share only
 the low-level detectors in `setup/detect.rs`. The legacy-notify vs hooks

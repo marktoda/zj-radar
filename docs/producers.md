@@ -1,8 +1,8 @@
 # Producers: sending agent status to the sidebar
 
 The sidebar only displays. A **producer** is whatever broadcasts agent status
-to it. zj-radar ships producers for Claude Code, Codex, Opencode, pi, and omp
-(oh-my-pi), a `notify generic` command for any script, and documents the wire
+to it. zj-radar ships producers for Claude Code, Codex, Opencode, pi, omp
+(oh-my-pi), and Antigravity (`agy`), a `notify generic` command for any script, and documents the wire
 format so you can write your own.
 
 Install the [sidebar](install.md) first. Every producer below needs the
@@ -222,6 +222,45 @@ disables it. omp honors `$PI_CODING_AGENT_DIR`, so pi and omp can share one
 extensions dir: the two bridges have different file names, and each stays
 silent inside the other agent's process.
 
+## Antigravity (`agy`)
+
+```sh
+zj-radar setup agy           # or: zj-radar setup antigravity
+zj-radar setup agy --check
+```
+
+This writes an auto-loaded Antigravity plugin to
+`~/.gemini/config/plugins/zj-radar/` (`plugin.json` and `hooks.json`) without
+editing `~/.gemini/config/hooks.json`. Antigravity discovers it automatically
+(visible in `/plugin`, `agy plugin list`, and `/hooks`); restart `agy` or start
+a new session for the hooks to take effect.
+
+| Antigravity event | rail |
+|---|---|
+| `SessionStart` | `idle` when blank (resets on `/clear`); `running` with task label if an initial prompt is present |
+| `PreInvocation` | `running`, sticky task label from `lastUserInput` (slash commands and bare acks keep the stored label) |
+| `PreToolUse` (`ask_question`) / `PostToolUse` (`ask_question`) | `pending` (first question) / back to `running` |
+| `PreToolUse` / `PostToolUse` (other tools) | `running`, tool activity (`read_file`, `edit_file`, `write_file`, `run_command`, `search_web`, `invoke_subagent`, `update_steps`, MCP tools, …) |
+| `Stop` | `done` (final assistant message read from `transcript.jsonl`), `pending` when the message ends in a question or the turn wrote an artifact with `RequestFeedback: true`, `running` ("waiting on background tasks") when `fullyIdle: false`, `error` on `ERROR`, `done` with no message on `USER_CANCELED` (`Esc` / `Ctrl+C`) |
+
+Things to know:
+
+- **Restart `agy` after installing.** Antigravity loads plugin `hooks.json` at
+  session startup.
+- **No `PermissionRequest` hook.** Antigravity does not fire a hook when its
+  default policy shows a `y/n` tool confirmation prompt; `"needs you"` appears
+  on `ask_question`, turns ending in a question, and artifacts requesting
+  feedback.
+- **Subagents, `/btw`, and GUI windows stay out of the way.** Hooks from
+  Antigravity Desktop App (`~/.gemini/antigravity/`) or IDE
+  (`~/.gemini/antigravity-ide/`) and `/btw` side questions are ignored. While a
+  main conversation turn is active, hooks from spawned background subagents are
+  suppressed so a finishing subagent does not mark the pane done early.
+- **An unwired `agy` pane shows nothing.** Because `agy` is in `AGENT_NAMES`,
+  the sidebar does not command-track its panes; install the plugin and verify
+  with `zj-radar setup agy --check` (which also warns if the plugin was
+  disabled via `agy plugin disable zj-radar`).
+
 ## Any script: `zj-radar notify generic`
 
 Deploy scripts, cron jobs, and homegrown loops can put a row on the radar
@@ -239,7 +278,7 @@ zj-radar notify generic --status done --msg "deploy finished" --source deploy
 - `--task`: the sticky task label. Empty keeps the stored one.
 - `--source`: the kind mark. `test` ⚗ · `build` ⚙ · `deploy` ⇡ · `server` ❯ ·
   `remote` ⇄ · `command` `$`, or an agent token (`claude` ✳ · `codex` ❉ ·
-  `opencode` ✺ · `pi` ✴ · `omp` ✷ · `gemini` ✦). `server` and `remote` rows hold a steady `▸`
+  `opencode` ✺ · `pi` ✴ · `omp` ✷ · `agy` ✶ · `gemini` ✦). `server` and `remote` rows hold a steady `▸`
   instead of spinning; a `remote` completion notifies as a disconnect.
   Anything else, including the default `generic`, renders `⦿`.
 - Repo and branch come from `git` in the calling directory; the pane id from
@@ -493,7 +532,7 @@ session that lost its writer may briefly read as stale but is never reaped.
 go-to-tab` is 1-based, so jump with `go-to-tab $((pos + 1))`. A pane's
 `status` is one of `running`, `pending`, `done`, `error`, `idle` (see
 [the activity model](activity-model.md)); `kind` is an agent (`claude`,
-`codex`, `opencode`, `pi`, `omp`, `gemini`) or a command class (`test`, `build`,
+`codex`, `opencode`, `pi`, `omp`, `agy`, `gemini`) or a command class (`test`, `build`,
 `deploy`, `server`, `remote`, `command`, `other`), the `Kind` axis in
 [the activity model](activity-model.md#2-the-three-orthogonal-axes).
 
