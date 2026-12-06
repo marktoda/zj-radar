@@ -1193,6 +1193,8 @@ mod tests {
                 opencode_tui_plugin: None,
                 pi_extension: None,
                 omp_extension: None,
+                agy_manifest: None,
+                agy_hooks: None,
             },
         }
     }

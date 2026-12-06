@@ -28,7 +28,7 @@ triggers it is ideal:
 - zj-radar version / commit:
 - Zellij version (`zellij --version`):
 - OS:
-- Producer: Claude Code plugin / Codex / Opencode / pi / omp / `notify generic` / custom (`zj_radar.status.v1`)
+- Producer: Claude Code plugin / Codex / Opencode / pi / omp / Antigravity (`agy`) / `notify generic` / custom (`zj_radar.status.v1`)
 - Installed via: `install.sh` / `cargo install` / Nix / release artifact / build from source
 - `zj-radar setup --check` output:
 

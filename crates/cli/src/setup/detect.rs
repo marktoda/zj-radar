@@ -64,6 +64,38 @@ pub(crate) fn omp_extension_is_ours(text: &str) -> bool {
     text.contains(OMP_EXTENSION_MARKER_PREFIX)
 }
 
+/// True iff an Antigravity `plugin.json` manifest carries our plugin name and
+/// ownership marker keyword (`zj-radar-agy`).
+pub(crate) fn agy_manifest_is_ours(text: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<Value>(text) else {
+        return false;
+    };
+    v.get("name").and_then(Value::as_str) == Some(AGY_PLUGIN_DIR_NAME)
+        && v.get("keywords")
+            .and_then(Value::as_array)
+            .is_some_and(|arr| arr.iter().any(|k| k.as_str() == Some(AGY_MANIFEST_MARKER)))
+}
+
+/// True iff an Antigravity `hooks.json` file carries our hook marker prefix
+/// (`ZJ_RADAR_AGY_HOOK=`).
+pub(crate) fn agy_hooks_is_ours(text: &str) -> bool {
+    text.contains(AGY_HOOK_MARKER_PREFIX)
+}
+
+/// Whether `~/.gemini/config/config.json` explicitly disables our `zj-radar`
+/// Antigravity plugin (`{"plugins": {"zj-radar": {"enabled": false}}}`).
+pub(crate) fn agy_plugin_disabled_in_config(text: &str) -> Result<bool, String> {
+    if text.trim().is_empty() {
+        return Ok(false);
+    }
+    let v: Value = serde_json::from_str(text).map_err(|e| format!("config.json is not valid JSON: {e}"))?;
+    Ok(v.get("plugins")
+        .and_then(|p| p.get(AGY_PLUGIN_DIR_NAME))
+        .and_then(|entry| entry.get("enabled"))
+        .and_then(Value::as_bool)
+        == Some(false))
+}
+
 /// The layout name a `config.kdl` selects via `default_layout "name"`, or
 /// `None` when unset. Line-scan like the other config detectors: the node at
 /// line start (not commented out), its first argument quoted or bare. This is

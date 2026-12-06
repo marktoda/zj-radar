@@ -119,6 +119,19 @@ your launch environment sits where omp never looks.
 **Fix:** run `zj-radar setup omp --check` in the environment you launch omp
 from, then restart omp. Details in [producers](producers.md#omp).
 
+## An agy pane shows no status
+
+**Symptom:** Antigravity CLI (`agy`) works in a pane, but its row never appears.
+
+**Why:** `agy` is in `AGENT_NAMES`, so its panes are never command-tracked; it
+only reports through the installed plugin (`~/.gemini/config/plugins/zj-radar/`),
+which Antigravity loads at session startup. The plugin can also be disabled in
+`~/.gemini/config/config.json` via `agy plugin disable zj-radar`.
+
+**Fix:** run `zj-radar setup agy --check` (re-enable with `agy plugin enable
+zj-radar` if warned, or install with `zj-radar setup agy`), then restart `agy`.
+Details in [producers](producers.md#antigravity-agy).
+
 ## No background-task lines under a Claude pane
 
 **Symptom:** Claude backgrounds a test run or a subagent, and the pane shows

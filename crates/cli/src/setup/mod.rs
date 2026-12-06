@@ -1,4 +1,4 @@
-//! `zj-radar setup [claude|codex|opencode|pi|omp|zellij|shell]` — idempotent,
+//! `zj-radar setup [claude|codex|opencode|pi|omp|agy|zellij|shell]` — idempotent,
 //! conflict-aware local wiring. Claude is wired through Claude Code's own
 //! plugin marketplace (we drive the `claude plugin` CLI, never its files);
 //! Codex gets hooks.json entries; Opencode gets vendored JS bridge plugins
@@ -10,6 +10,7 @@
 //! alias in `config.kdl`. `shell` (opt-in, never swept by bare `setup`)
 //! adds a marked failed-command hook block to bash/zsh/fish rc files.
 
+mod agy;
 mod analyze;
 mod check;
 mod claude;
@@ -24,6 +25,7 @@ mod preseed;
 mod shell;
 mod vendored;
 mod zellij;
+pub(crate) use agy::*;
 pub(crate) use analyze::*;
 pub(crate) use check::*;
 pub(crate) use claude::*;
@@ -268,18 +270,21 @@ pub fn run(options: SetupOptions<'_>) {
     let want_claude = bare || named("claude");
     let want_pi = bare || named("pi");
     let want_omp = bare || named("omp");
+    let want_agy = bare || named("agy") || named("antigravity");
     let want_zellij = named("zellij") || options.wasm.is_some() || options.download;
     // `shell` is opt-in only (it edits the user's rc files); `bash`/`zsh`/
     // `fish` name which shells it hooks and imply it.
     let want_shell = named("shell") || Shell::ALL.iter().any(|s| named(s.name()));
     for a in options.targets.iter().filter(|a| {
-        !matches!(a.as_str(), "claude" | "codex" | "opencode" | "pi" | "omp" | "zellij" | "shell")
-            && Shell::from_name(a).is_none()
+        !matches!(
+            a.as_str(),
+            "claude" | "codex" | "opencode" | "pi" | "omp" | "agy" | "antigravity" | "zellij" | "shell"
+        ) && Shell::from_name(a).is_none()
     }) {
         crate::exit::fail_report(
             "zj-radar",
             format!(
-                "setup does not support '{a}' (supported: claude, codex, opencode, pi, omp, zellij, \
+                "setup does not support '{a}' (supported: claude, codex, opencode, pi, omp, agy, zellij, \
                  shell [bash|zsh|fish]). Skipping."
             ),
         );
@@ -342,6 +347,9 @@ pub fn run(options: SetupOptions<'_>) {
         }
         if named("omp") || (both && (which("omp") || omp_extension_is_ours_on_disk())) {
             missing |= check_omp();
+        }
+        if named("agy") || named("antigravity") || (both && (which("agy") || agy_plugin_is_ours_on_disk())) {
+            missing |= check_agy();
         }
         for &shell in &shells {
             missing |= check_shell(shell);
@@ -432,6 +440,18 @@ pub fn run(options: SetupOptions<'_>) {
             uninstall,
             BridgeSetupOpts {
                 explicit: named("omp"),
+                force: options.force,
+                dry_run: options.dry_run,
+                yes: options.yes,
+                is_tty,
+            },
+        );
+    }
+    if want_agy {
+        setup_agy(
+            uninstall,
+            BridgeSetupOpts {
+                explicit: named("agy") || named("antigravity"),
                 force: options.force,
                 dry_run: options.dry_run,
                 yes: options.yes,

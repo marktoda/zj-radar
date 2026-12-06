@@ -9,6 +9,7 @@
 //! `command.rs::classify` inside the plugin — is a sibling, not part of
 //! this seam. Both converge on the `Kind`/`source` vocabulary.
 
+pub(crate) mod agy;
 mod claude;
 mod codex;
 mod omp;
@@ -63,13 +64,15 @@ pub enum Agent {
     Opencode,
     Pi,
     Omp,
+    Agy,
 }
 
 impl Agent {
     /// Every push-reporter agent, in declaration order. Lets the coherence
     /// guards iterate the variants without re-typing the list (mirrors
     /// `Kind::ALL`).
-    pub const ALL: &'static [Agent] = &[Agent::Claude, Agent::Codex, Agent::Opencode, Agent::Pi, Agent::Omp];
+    pub const ALL: &'static [Agent] =
+        &[Agent::Claude, Agent::Codex, Agent::Opencode, Agent::Pi, Agent::Omp, Agent::Agy];
 
     /// Parse the `notify <agent>` CLI argument. Inverse of [`Agent::source`].
     pub fn from_cli(s: &str) -> Option<Agent> {
@@ -85,6 +88,7 @@ impl Agent {
             Agent::Opencode => "opencode",
             Agent::Pi => "pi",
             Agent::Omp => "omp",
+            Agent::Agy => "agy",
         }
     }
 
@@ -96,6 +100,7 @@ impl Agent {
             Agent::Opencode => opencode::derive(intake),
             Agent::Pi => pi::derive(intake),
             Agent::Omp => omp::derive(intake),
+            Agent::Agy => agy::derive(intake),
         }
     }
 }
@@ -549,6 +554,7 @@ mod tests {
                 Agent::Opencode => Kind::Opencode,
                 Agent::Pi => Kind::Pi,
                 Agent::Omp => Kind::Omp,
+                Agent::Agy => Kind::Agy,
             };
             assert_eq!(
                 Kind::from_source(agent.source()),
@@ -596,10 +602,10 @@ mod tests {
     fn all_lists_every_variant() {
         for &a in Agent::ALL {
             match a {
-                Agent::Claude | Agent::Codex | Agent::Opencode | Agent::Pi | Agent::Omp => {}
+                Agent::Claude | Agent::Codex | Agent::Opencode | Agent::Pi | Agent::Omp | Agent::Agy => {}
             }
         }
-        assert_eq!(Agent::ALL.len(), 5, "a variant is missing from Agent::ALL");
+        assert_eq!(Agent::ALL.len(), 6, "a variant is missing from Agent::ALL");
     }
 
     /// The clap doc-comment on the `agent` arg (lib.rs) cannot be dynamic. This

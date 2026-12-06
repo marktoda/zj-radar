@@ -3,8 +3,9 @@ use super::*;
 use crate::agents::Agent;
 use crate::producers::ProducerTexts;
 use crate::setup::detect::{
-    codex_hook_handler_is_ours, has_unmanaged_radar_alias, is_unmanaged_radar_alias_line, notify_is_ours,
-    omp_extension_is_ours, opencode_plugin_is_ours, pi_extension_is_ours, strip_managed_zellij_alias,
+    agy_hooks_is_ours, agy_manifest_is_ours, agy_plugin_disabled_in_config, codex_hook_handler_is_ours,
+    has_unmanaged_radar_alias, is_unmanaged_radar_alias_line, notify_is_ours, omp_extension_is_ours,
+    opencode_plugin_is_ours, pi_extension_is_ours, strip_managed_zellij_alias,
 };
 
 use std::path::{Path, PathBuf};
@@ -414,6 +415,45 @@ pub(crate) fn analyze_omp(env: &OmpEnv) -> OmpFacts {
         omp_on_path: env.omp_on_path,
         zj_radar_on_path: env.zj_radar_on_path,
         extension_is_ours: env.extension_text.as_deref().map(omp_extension_is_ours),
+    }
+}
+
+pub(crate) enum AgyPluginEnabled {
+    EnabledOrUnset,
+    Disabled,
+    ConfigError(String),
+}
+
+pub(crate) struct AgyEnv {
+    pub agy_on_path: bool,
+    pub zj_radar_on_path: bool,
+    pub manifest_text: Option<String>,
+    pub hooks_text: Option<String>,
+    pub config_text: Option<String>,
+}
+
+pub(crate) struct AgyFacts {
+    pub agy_on_path: bool,
+    pub zj_radar_on_path: bool,
+    /// `None` = absent; `Some(true)` = ours; `Some(false)` = foreign.
+    pub manifest_is_ours: Option<bool>,
+    /// `None` = absent; `Some(true)` = ours; `Some(false)` = foreign.
+    pub hooks_is_ours: Option<bool>,
+    pub plugin_enabled: AgyPluginEnabled,
+}
+
+pub(crate) fn analyze_agy(env: &AgyEnv) -> AgyFacts {
+    let plugin_enabled = match env.config_text.as_deref().map(agy_plugin_disabled_in_config) {
+        Some(Ok(true)) => AgyPluginEnabled::Disabled,
+        Some(Ok(false)) | None => AgyPluginEnabled::EnabledOrUnset,
+        Some(Err(e)) => AgyPluginEnabled::ConfigError(e),
+    };
+    AgyFacts {
+        agy_on_path: env.agy_on_path,
+        zj_radar_on_path: env.zj_radar_on_path,
+        manifest_is_ours: env.manifest_text.as_deref().map(agy_manifest_is_ours),
+        hooks_is_ours: env.hooks_text.as_deref().map(agy_hooks_is_ours),
+        plugin_enabled,
     }
 }
 

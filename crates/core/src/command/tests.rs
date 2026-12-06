@@ -54,6 +54,7 @@ fn is_agent_command_detects_a_live_agent() {
     assert!(is_agent_command(&argv(&["opencode"])));
     assert!(is_agent_command(&argv(&["pi"])));
     assert!(is_agent_command(&argv(&["omp"])));
+    assert!(is_agent_command(&argv(&["agy"])));
     // Env/wrapper prefixes are peeled, mirroring is_shell_prompt.
     assert!(is_agent_command(&argv(&["env", "FOO=1", "claude"])));
     // Shells, ordinary commands, and nothing don't vouch.
@@ -157,6 +158,7 @@ fn classify_display_covers_every_tool_rule_path() {
         (&["htop"], "htop"),                          // truly unknown, no args
         // Agents: bare name regardless of args (push-owned panes).
         (&["claude", "--model", "opus"], "claude"),
+        (&["agy", "--mode", "plan"], "agy"),
         (&["gemini", "chat"], "gemini"),
         // python: dedicated `-m` shape with a pytest sub-target.
         (&["python", "-m", "pytest", "-q", "t.py"], "python -m pytest t.py"),
